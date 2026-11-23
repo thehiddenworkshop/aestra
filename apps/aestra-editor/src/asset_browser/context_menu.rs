@@ -61,6 +61,16 @@ fn spawn_menu(
                             BrowserAction::NewEffectInFolder(parent, _) => parent,
                             _ => state.folder_id(catalog.content()),
                         };
+                        if cfg!(any(windows, target_os = "linux")) {
+                            spawn_pointer_context_menu_item(
+                                menu,
+                                &localizer.text("browser-import-aseprite"),
+                                BrowserAction::ImportAsepriteSheet(
+                                    parent,
+                                    catalog.content_revision(),
+                                ),
+                            );
+                        }
                         spawn_pointer_context_menu_item(
                             menu,
                             &localizer.text("browser-import-palette"),

@@ -20,6 +20,59 @@ fn sample_time_is_deterministic_and_bounded() {
     assert!(sample_time(0.0).is_err());
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn imported_aseprite_flipbook_prepares_a_textured_effect_thumbnail() {
+    let source = tempfile::tempdir().unwrap();
+    let path = source.path().join("sprite.json");
+    std::fs::write(
+        &path,
+        r#"{
+            "frames": [
+                {
+                    "frame": {"x":0,"y":0,"w":1,"h":1}, "rotated": false,
+                    "spriteSourceSize": {"x":0,"y":0,"w":1,"h":1},
+                    "sourceSize": {"w":1,"h":1}, "duration": 240
+                },
+                {
+                    "frame": {"x":1,"y":0,"w":1,"h":1}, "rotated": false,
+                    "spriteSourceSize": {"x":0,"y":0,"w":1,"h":1},
+                    "sourceSize": {"w":1,"h":1}, "duration": 480
+                }
+            ],
+            "meta": {"image":"sprite.png","size":{"w":2,"h":1}}
+        }"#,
+    )
+    .unwrap();
+    image::RgbaImage::from_raw(2, 1, vec![230, 10, 10, 255, 10, 230, 10, 255])
+        .unwrap()
+        .save(source.path().join("sprite.png"))
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let content = ProjectContent::scan(root.path());
+    let path = content
+        .import_aseprite_sheet(
+            content.source_tree().root(),
+            &path,
+            aestra_gpu::MAX_FLIPBOOK_FRAMES,
+        )
+        .unwrap();
+    let effect = EffectAsset::load_ron(path).unwrap();
+    let saved = ProjectContent::scan(root.path())
+        .cached_effect_project_with_materials(&effect, BTreeMap::new())
+        .unwrap();
+    let thumbnail = prepare(saved, root.path(), &AtomicBool::new(false)).unwrap();
+    assert_eq!(thumbnail.players.len(), 1);
+    assert_eq!(thumbnail.textures.len(), 1);
+    assert_eq!(
+        thumbnail.textures[0].0,
+        root.path().join("sprite/atlas.png")
+    );
+    let mut particles = Vec::new();
+    thumbnail.players[0].instance.evaluate(&mut particles);
+    assert_eq!(particles.len(), 1);
+}
+
 #[test]
 fn sprite_distortion_and_palette_lighting_prepare_their_graph_functions() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample-project");

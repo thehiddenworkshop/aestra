@@ -1,4 +1,5 @@
 //! Explicit mutation preflight. Document edits and filesystem operations are separate histories.
+mod aseprite_import;
 mod duplicate;
 mod effect_create;
 mod material_create;

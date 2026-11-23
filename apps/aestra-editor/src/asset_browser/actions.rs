@@ -66,6 +66,7 @@ pub(super) enum BrowserAction {
     NewFolder,
     NewEffect,
     NewEffectInFolder(ProjectSourceId, ProjectContentVersion),
+    ImportAsepriteSheet(ProjectSourceId, ProjectContentVersion),
     ImportPalette(ProjectSourceId, ProjectContentVersion),
     EditPalette(ProjectSourceId, ProjectContentVersion),
     ViewSprite(ProjectSourceId, ProjectContentVersion),
@@ -232,6 +233,36 @@ pub(super) fn handle_action(
                     .is_some_and(|entry| Kind::of(entry) == Kind::Folder)
             {
                 commands.trigger(DocumentAction::NewInFolder(parent, version));
+            }
+        }
+        BrowserAction::ImportAsepriteSheet(parent, version) => {
+            if version == catalog.content_revision()
+                && state.scope == SourceScope::Project
+                && state.collection == BrowserCollection::Folder
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter(localizer.text("browser-aseprite-filter"), &["json"])
+                    .pick_file()
+            {
+                let result =
+                    content.import_aseprite_sheet(parent, &path, aestra_gpu::MAX_FLIPBOOK_FRAMES);
+                let mut args = FluentArgs::new();
+                session.status = match result {
+                    Ok(path) => {
+                        commands.trigger(crate::asset_actions::AssetAction::RefreshProject);
+                        args.set(
+                            "name",
+                            path.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned(),
+                        );
+                        localizer.text_with("browser-aseprite-imported", &args)
+                    }
+                    Err(error) => {
+                        args.set("error", error.to_string());
+                        localizer.text_with("browser-aseprite-import-failed", &args)
+                    }
+                };
             }
         }
         BrowserAction::ImportPalette(parent, version) => {

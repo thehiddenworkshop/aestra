@@ -1882,11 +1882,16 @@ Do not implement everything at once. Keep solver APIs plugin-friendly.
 
 ## M21 — Aseprite integration — P3
 
-Tasks:
+Implemented in the Windows and Linux editor.
 
-- sprite import;
+- In the Assets project browser, right-click a folder or empty space and choose **Import Aseprite Sprite Sheet…**. Select the exported JSON file with its PNG alongside it.
+- A JSON Array or JSON Hash export becomes an editable 2D effect and a PNG atlas in a new folder. Frames from one source canvas keep their order, transparency, and trim offsets. The effect loops on its own timeline.
+- A uniform playback step derived from the frame durations preserves the authored timing within the native GPU's 64-entry flipbook limit. Import reports when the exact timing exceeds that budget. Export without rotated frames.
+
+Remaining tasks
+
 - tags;
-- durations;
+- direct per-frame timing for animations that exceed the uniform playback budget;
 - layers;
 - slices/pivots;
 - palettes;
