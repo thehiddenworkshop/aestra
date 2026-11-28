@@ -41,7 +41,8 @@ pub const ARTIFACT_MAGIC: &str = "AESTRA-COMPILED";
 /// silently ignore lighting behavior. Recompile v5 artifacts from source.
 /// v7 persists material-free particle scene-output plans and their quality limits.
 /// Recompile v6 artifacts rather than silently dropping particle lighting.
-pub const CURRENT_ARTIFACT_VERSION: u32 = 7;
+/// v8 persists per-frame flipbook holds.
+pub const CURRENT_ARTIFACT_VERSION: u32 = 8;
 
 #[derive(Debug, Error)]
 pub enum ArtifactError {
@@ -445,6 +446,8 @@ struct FlipbookV1 {
     texture: AssetId,
     frames: Vec<UvRect>,
     frame_rate: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    frame_ends: Vec<f32>,
     looping: bool,
 }
 
@@ -1056,7 +1059,12 @@ impl TryFrom<&CompiledEffect> for EffectV1 {
                 .map(|track| track.source().clone()),
             seek_mode: effect.seek_mode.into(),
             assets: effect.assets.iter().map(AssetV1::from).collect(),
-            flipbooks: effect.flipbooks.iter().map(FlipbookV1::from).collect(),
+            flipbooks: effect
+                .flipbooks
+                .iter()
+                .enumerate()
+                .map(|(index, flipbook)| FlipbookV1::encode(flipbook, index))
+                .collect::<Result<_, _>>()?,
             materials: effect
                 .materials
                 .iter()
@@ -1515,31 +1523,43 @@ impl From<AssetV1> for CompiledAsset {
     }
 }
 
-impl From<&CompiledFlipbook> for FlipbookV1 {
-    fn from(flipbook: &CompiledFlipbook) -> Self {
-        Self {
+impl FlipbookV1 {
+    fn encode(flipbook: &CompiledFlipbook, index: usize) -> Result<Self, ArtifactError> {
+        Self::validate_timing(&flipbook.frame_ends, flipbook.frames.len(), index)?;
+        Ok(Self {
             source: flipbook.source,
             name: flipbook.name.clone(),
             texture: flipbook.texture,
             frames: flipbook.frames.clone(),
             frame_rate: flipbook.frame_rate,
+            frame_ends: flipbook.frame_ends.clone(),
             looping: flipbook.looping,
-        }
+        })
     }
-}
 
-impl FlipbookV1 {
+    fn validate_timing(ends: &[f32], frames: usize, index: usize) -> Result<(), ArtifactError> {
+        if !aestra_core::valid_flipbook_frame_end_times(ends, frames) {
+            return Err(ArtifactError::InvalidData {
+                path: format!("effect.flipbooks[{index}].frame_ends"),
+                message: "expected one increasing finite boundary per frame".into(),
+            });
+        }
+        Ok(())
+    }
+
     fn decode(self, index: usize) -> Result<CompiledFlipbook, ArtifactError> {
         require_finite_positive(
             self.frame_rate,
             format!("effect.flipbooks[{index}].frame_rate"),
         )?;
+        Self::validate_timing(&self.frame_ends, self.frames.len(), index)?;
         Ok(CompiledFlipbook {
             source: self.source,
             name: self.name,
             texture: self.texture,
             frames: self.frames,
             frame_rate: self.frame_rate,
+            frame_ends: self.frame_ends,
             looping: self.looping,
         })
     }

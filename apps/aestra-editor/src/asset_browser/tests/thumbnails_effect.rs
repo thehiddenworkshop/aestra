@@ -22,7 +22,7 @@ fn sample_time_is_deterministic_and_bounded() {
 
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
-fn imported_aseprite_flipbook_prepares_a_textured_effect_thumbnail() {
+fn imported_aseprite_sheet_and_tags_prepare_textured_effect_thumbnails() {
     let source = tempfile::tempdir().unwrap();
     let path = source.path().join("sprite.json");
     std::fs::write(
@@ -40,7 +40,13 @@ fn imported_aseprite_flipbook_prepares_a_textured_effect_thumbnail() {
                     "sourceSize": {"w":1,"h":1}, "duration": 480
                 }
             ],
-            "meta": {"image":"sprite.png","size":{"w":2,"h":1}}
+            "meta": {
+                "image":"sprite.png", "size":{"w":2,"h":1},
+                "frameTags": [
+                    {"name":"Flash","from":0,"to":1,"direction":"reverse","repeat":"1"},
+                    {"name":"Hold","from":1,"to":1,"direction":"forward"}
+                ]
+            }
         }"#,
     )
     .unwrap();
@@ -50,27 +56,37 @@ fn imported_aseprite_flipbook_prepares_a_textured_effect_thumbnail() {
         .unwrap();
     let root = tempfile::tempdir().unwrap();
     let content = ProjectContent::scan(root.path());
-    let path = content
-        .import_aseprite_sheet(
-            content.source_tree().root(),
-            &path,
-            aestra_gpu::MAX_FLIPBOOK_FRAMES,
-        )
+    let budget = aestra_gpu::MAX_FLIPBOOK_FRAMES;
+    let sheet_effect = content
+        .import_aseprite_sheet(content.source_tree().root(), &path, budget)
         .unwrap();
-    let effect = EffectAsset::load_ron(path).unwrap();
-    let saved = ProjectContent::scan(root.path())
-        .cached_effect_project_with_materials(&effect, BTreeMap::new())
+    let tagged_root = tempfile::tempdir().unwrap();
+    let tagged_content = ProjectContent::scan(tagged_root.path());
+    let tagged_effects = tagged_content
+        .import_aseprite_tags(tagged_content.source_tree().root(), &path, budget)
         .unwrap();
-    let thumbnail = prepare(saved, root.path(), &AtomicBool::new(false)).unwrap();
-    assert_eq!(thumbnail.players.len(), 1);
-    assert_eq!(thumbnail.textures.len(), 1);
-    assert_eq!(
-        thumbnail.textures[0].0,
-        root.path().join("sprite/atlas.png")
-    );
-    let mut particles = Vec::new();
-    thumbnail.players[0].instance.evaluate(&mut particles);
-    assert_eq!(particles.len(), 1);
+    assert_eq!(tagged_effects.len(), 2);
+    for (root, files) in [
+        (root.path(), vec![sheet_effect]),
+        (tagged_root.path(), tagged_effects),
+    ] {
+        let content = ProjectContent::scan(root);
+        for path in files {
+            let effect = EffectAsset::load_ron(path).unwrap();
+            let saved = content
+                .cached_effect_project_with_materials(&effect, BTreeMap::new())
+                .unwrap();
+            let thumbnail = prepare(saved, root, &AtomicBool::new(false)).unwrap();
+            assert_eq!(thumbnail.players.len(), 1);
+            assert_eq!(thumbnail.textures.len(), 1);
+            assert_eq!(thumbnail.textures[0].0, root.join("sprite/atlas.png"));
+            let mut particles = Vec::new();
+            let instance = &thumbnail.players[0].instance;
+            instance.evaluate(&mut particles);
+            assert_eq!(particles.len(), 1);
+            aestra_gpu::GpuEffectArtifact::dynamics_from_instance(instance).unwrap();
+        }
+    }
 }
 
 #[test]

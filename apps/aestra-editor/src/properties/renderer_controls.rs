@@ -906,6 +906,7 @@ pub(super) fn renderer_number_input_value(
                 .flipbooks
                 .iter()
                 .find(|definition| definition.id == flipbook)
+                .filter(|definition| definition.frame_durations.is_empty())
                 .map(|definition| definition.frame_rate)
         }
     }
@@ -1166,6 +1167,9 @@ pub(super) fn renderer_numeric_scrub_command(
                 .iter()
                 .find(|definition| definition.id == flipbook)?
                 .clone();
+            if !definition.frame_durations.is_empty() {
+                return None;
+            }
             definition.frame_rate = value.clamp(1.0, 120.0);
             Some(EffectCommand::SetFlipbook {
                 id: flipbook,
@@ -3100,13 +3104,17 @@ pub(super) fn spawn_renderer_card(
                         None,
                     );
                     if let Some(definition) = definition {
-                        spawn_renderer_scalar_control(
-                            card,
-                            "Frame Rate",
-                            Some("FPS"),
-                            RendererNumberControl::FlipbookFrameRate(renderer.id),
-                            session,
-                        );
+                        if definition.frame_durations.is_empty() {
+                            spawn_renderer_scalar_control(
+                                card,
+                                "Frame Rate",
+                                Some("FPS"),
+                                RendererNumberControl::FlipbookFrameRate(renderer.id),
+                                session,
+                            );
+                        } else {
+                            spawn_properties_read_only_control(card, "Timing", "Per frame");
+                        }
                         spawn_renderer_toggle_control(
                             card,
                             "Looping",

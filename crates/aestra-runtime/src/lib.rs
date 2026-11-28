@@ -1100,6 +1100,8 @@ pub struct CompiledFlipbook {
     pub texture: AssetId,
     pub frames: Vec<UvRect>,
     pub frame_rate: f32,
+    /// Cumulative frame end times in seconds. Empty uses the uniform frame rate.
+    pub frame_ends: Vec<f32>,
     pub looping: bool,
 }
 
@@ -2664,6 +2666,9 @@ pub fn flipbook_frame_index(flipbook: &CompiledFlipbook, context: FlipbookFrameC
     if count <= 1 {
         return 0;
     }
+    if !flipbook.frame_ends.is_empty() {
+        return timed_flipbook_frame_index(flipbook, context);
+    }
     let seconds = match context.time_source {
         FlipbookTimeSource::ParticleAge => {
             context.normalized_age.clamp(0.0, 1.0) * count as f32 / flipbook.frame_rate
@@ -2702,6 +2707,58 @@ pub fn flipbook_frame_index(flipbook: &CompiledFlipbook, context: FlipbookFrameC
             };
             if value < count { value } else { period - value }
         }
+    }
+}
+
+fn timed_flipbook_frame_index(flipbook: &CompiledFlipbook, context: FlipbookFrameContext) -> usize {
+    let ends = &flipbook.frame_ends;
+    let count = ends.len();
+    let total = ends[count - 1];
+    let pingpong = context.playback == FlipbookPlaybackMode::PingPong;
+    let steps = if pingpong { 2 * (count - 1) } else { count };
+    let step_end = |step| match context.playback {
+        FlipbookPlaybackMode::Forward => ends[step],
+        FlipbookPlaybackMode::Reverse if step + 1 < count => total - ends[count - 2 - step],
+        FlipbookPlaybackMode::Reverse => total,
+        FlipbookPlaybackMode::PingPong if step < count => ends[step],
+        FlipbookPlaybackMode::PingPong => total + (ends[count - 2] - ends[steps - step - 1]),
+    };
+    let cycle = step_end(steps - 1);
+    let mut time = match context.time_source {
+        FlipbookTimeSource::ParticleAge => context.normalized_age.clamp(0.0, 1.0) * total,
+        FlipbookTimeSource::EffectTime => context.effect_time.max(0.0),
+    };
+    if context.random_start {
+        let offset = ((hash01(context.particle_index, 9, context.seed) * count as f32) as usize)
+            .min(count - 1);
+        if offset > 0 {
+            time += step_end(offset - 1);
+        }
+    }
+    if flipbook.looping {
+        time %= cycle;
+    } else if time >= cycle {
+        return if context.playback == FlipbookPlaybackMode::Forward {
+            count - 1
+        } else {
+            0
+        };
+    }
+    // Search ordered playback boundaries, including the return leg of a ping-pong.
+    let mut low = 0;
+    let mut high = steps - 1;
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if time < step_end(middle) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    match context.playback {
+        FlipbookPlaybackMode::Forward => low,
+        FlipbookPlaybackMode::Reverse => count - 1 - low,
+        FlipbookPlaybackMode::PingPong => low.min(steps - low),
     }
 }
 
@@ -3213,6 +3270,7 @@ mod tests {
             texture: AssetId::new(),
             frames: vec![UvRect::FULL; 4],
             frame_rate: 4.0,
+            frame_ends: vec![],
             looping: true,
         };
         let frame = |playback, random_start| {
@@ -3246,6 +3304,7 @@ mod tests {
             texture: AssetId::new(),
             frames: vec![UvRect::FULL; 4],
             frame_rate: 4.0,
+            frame_ends: vec![],
             looping: true,
         };
         let times = [0.0, 0.25, 0.5, 0.75, 1.0];
@@ -3299,6 +3358,88 @@ mod tests {
             ),
             62
         );
+    }
+
+    #[test]
+    fn authored_flipbook_holds_follow_the_frame_through_each_playback_direction() {
+        let mut flipbook = CompiledFlipbook {
+            source: AssetId::new(),
+            name: "Uneven holds".into(),
+            texture: AssetId::new(),
+            frames: vec![UvRect::FULL; 3],
+            frame_rate: 1.0,
+            frame_ends: vec![0.25, 0.375, 0.875],
+            looping: true,
+        };
+        use FlipbookPlaybackMode::{Forward, PingPong, Reverse};
+        let context = FlipbookFrameContext {
+            time_source: FlipbookTimeSource::EffectTime,
+            playback: Forward,
+            random_start: false,
+            effect_time: 0.0,
+            normalized_age: 0.0,
+            particle_index: 7,
+            seed: 42,
+        };
+        for (playback, transitions) in [
+            (Forward, [(0.25, 0, 1), (0.375, 1, 2), (0.875, 2, 0)]),
+            (Reverse, [(0.5, 2, 1), (0.625, 1, 0), (0.875, 0, 2)]),
+            (PingPong, [(0.375, 1, 2), (0.875, 2, 1), (1.0, 1, 0)]),
+        ] {
+            for (boundary, before, after) in transitions {
+                for (effect_time, expected) in
+                    [(f32::next_down(boundary), before), (boundary, after)]
+                {
+                    assert_eq!(
+                        flipbook_frame_index(
+                            &flipbook,
+                            FlipbookFrameContext {
+                                playback,
+                                effect_time,
+                                ..context
+                            }
+                        ),
+                        expected
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            flipbook_frame_index(
+                &flipbook,
+                FlipbookFrameContext {
+                    time_source: FlipbookTimeSource::ParticleAge,
+                    normalized_age: 0.5,
+                    ..context
+                }
+            ),
+            2
+        );
+        let expected = (hash01(context.particle_index, 9, context.seed) * 3.0) as usize;
+        assert_eq!(
+            flipbook_frame_index(
+                &flipbook,
+                FlipbookFrameContext {
+                    random_start: true,
+                    ..context
+                }
+            ),
+            expected
+        );
+        flipbook.looping = false;
+        for (playback, expected) in [(Forward, 2), (Reverse, 0), (PingPong, 0)] {
+            assert_eq!(
+                flipbook_frame_index(
+                    &flipbook,
+                    FlipbookFrameContext {
+                        playback,
+                        effect_time: 1.5,
+                        ..context
+                    }
+                ),
+                expected
+            );
+        }
     }
 
     #[test]

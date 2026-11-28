@@ -891,6 +891,7 @@ fn build_playback(
                 .map(|index| layout.frame_uv(index))
                 .collect(),
             frame_rate: fps,
+            frame_durations: Vec::new(),
             looping: source.playback_mode.is_looping(),
         };
         let material = MaterialDefinition::sprite(name, blend, 0.0);

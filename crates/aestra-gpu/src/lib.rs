@@ -223,6 +223,8 @@ pub struct GpuRenderer {
     /// entries. Trail uses frames[0].x for world-space tile length and
     /// frames[63].w for an opt-in additive presentation pixel floor (default 0).
     pub frames: [Vec4; MAX_FLIPBOOK_FRAMES],
+    /// Cumulative frame end times, read only for flipbooks with authored holds.
+    pub frame_ends: [f32; MAX_FLIPBOOK_FRAMES],
 }
 
 /// Selects the renderer record used by one indirect draw.
@@ -2527,6 +2529,7 @@ impl GpuEffectArtifact {
                             },
                         );
                     let mut frames = [Vec4::new(0.0, 0.0, 1.0, 1.0); MAX_FLIPBOOK_FRAMES];
+                    let mut frame_ends = [0.0; MAX_FLIPBOOK_FRAMES];
                     let (
                         renderer_kind,
                         frame_count,
@@ -2596,6 +2599,14 @@ impl GpuEffectArtifact {
                             if flipbook.looping {
                                 flags |= 4;
                             }
+                            if !flipbook.frame_ends.is_empty() {
+                                flags |= 8;
+                                for (target, &end) in
+                                    frame_ends.iter_mut().zip(&flipbook.frame_ends)
+                                {
+                                    *target = end;
+                                }
+                            }
                             (
                                 1,
                                 flipbook.frames.len() as u32,
@@ -2643,6 +2654,7 @@ impl GpuEffectArtifact {
                             if renderer_kind == 4 { trail_offset } else { 0 },
                         ),
                         frames,
+                        frame_ends,
                     }
                 }));
             }

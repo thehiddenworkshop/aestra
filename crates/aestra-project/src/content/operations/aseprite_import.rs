@@ -11,6 +11,7 @@ use serde::{
     de::{MapAccess, SeqAccess, Visitor},
 };
 use std::io::{BufReader, Read, Write};
+use std::ops::RangeInclusive;
 
 const ATLAS_NAME: &str = "atlas.png";
 const MAX_EDGE: u32 = 4096;
@@ -28,6 +29,57 @@ struct Sheet {
 struct Meta {
     image: String,
     size: Size,
+    // Decode tag fields only for tag import. The whole-sheet workflow accepts
+    // exports with arbitrary extra metadata.
+    #[serde(default, rename = "frameTags")]
+    frame_tags: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+struct Tag {
+    name: String,
+    from: usize,
+    to: usize,
+    direction: Direction,
+    #[serde(default, deserialize_with = "deserialize_repeat")]
+    repeat: u16,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Direction {
+    Forward,
+    Reverse,
+    #[serde(rename = "pingpong")]
+    PingPong,
+    #[serde(rename = "pingpong_reverse")]
+    PingPongReverse,
+}
+
+fn deserialize_repeat<'de, D: Deserializer<'de>>(reader: D) -> Result<u16, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Repeat {
+        Text(String),
+        Number(u16),
+    }
+    match Repeat::deserialize(reader)? {
+        Repeat::Text(text) => text.parse().map_err(serde::de::Error::custom),
+        Repeat::Number(number) => Ok(number),
+    }
+}
+
+struct Animation {
+    name: String,
+    filename: String,
+    indices: Vec<usize>,
+    playback: EffectPlaybackMode,
+}
+
+#[derive(Clone, Copy)]
+enum ImportScope {
+    Sheet,
+    Tags,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -94,14 +146,36 @@ fn deserialize_frames<'de, D: Deserializer<'de>>(reader: D) -> Result<Vec<Frame>
 }
 
 impl ProjectContent {
-    /// Imports a PNG + JSON sheet into a new folder. Repeated UV entries preserve
-    /// the authored millisecond timing within the host's flipbook frame budget.
+    /// Imports a PNG + JSON sheet into a new folder with the authored frame holds.
     pub fn import_aseprite_sheet(
         &self,
         parent: ProjectSourceId,
         json: &Path,
         max_playback_frames: usize,
     ) -> Result<PathBuf, OperationError> {
+        let mut paths =
+            self.import_aseprite(parent, json, max_playback_frames, ImportScope::Sheet)?;
+        Ok(paths.remove(0))
+    }
+
+    /// Imports each exported frame tag as an independent effect. Paths are
+    /// returned in export order and all effects reference the same packed atlas.
+    pub fn import_aseprite_tags(
+        &self,
+        parent: ProjectSourceId,
+        json: &Path,
+        max_playback_frames: usize,
+    ) -> Result<Vec<PathBuf>, OperationError> {
+        self.import_aseprite(parent, json, max_playback_frames, ImportScope::Tags)
+    }
+
+    fn import_aseprite(
+        &self,
+        parent: ProjectSourceId,
+        json: &Path,
+        max_playback_frames: usize,
+        scope: ImportScope,
+    ) -> Result<Vec<PathBuf>, OperationError> {
         let name = json
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -130,18 +204,20 @@ impl ProjectContent {
         }
         let sheet: Sheet = serde_json::from_slice(&metadata)
             .map_err(|error| blocked(&format!("Invalid Aseprite JSON: {error}")))?;
-        let rate = sheet.playback_rate(max_playback_frames)?;
+        let animations = match scope {
+            ImportScope::Sheet => vec![sheet.animation(
+                name.into(),
+                format!("{name}.aestra.ron"),
+                0..=sheet.frames.len().saturating_sub(1),
+                Direction::Forward,
+                0,
+                max_playback_frames,
+            )?],
+            ImportScope::Tags => sheet.tag_animations(max_playback_frames)?,
+        };
         let png = sheet.read_png(json)?;
-        let (atlas, frames) = sheet.pack(&png, rate)?;
-        let effect = playback_effect(name, texture_path, frames, rate);
-        effect
-            .validate()
-            .map_err(|report| blocked(&format!("Invalid imported flipbook: {report}")))?;
-        let effect_bytes = effect
-            .to_pretty_ron()
-            .map_err(|error| blocked(&error.to_string()))?;
+        let (atlas, frames) = sheet.pack(&png)?;
 
-        let filename = format!("{name}.aestra.ron");
         // Keep incomplete imports out of the project scanner and file watcher.
         let staging_parent = plan.root.join(".aestra");
         checked_parent(&plan.root, &plan.root)?;
@@ -165,17 +241,41 @@ impl ProjectContent {
         .map_err(|error| OperationError::Io(error.to_string()))?;
         atlas_file.sync_all()?;
         drop(atlas_file);
-        let mut effect_file = fs::File::create(staging.path().join(&filename))?;
-        effect_file.write_all(effect_bytes.as_bytes())?;
-        effect_file.sync_all()?;
-        drop(effect_file);
+        let mut paths = Vec::with_capacity(animations.len());
+        for animation in animations {
+            let effect = playback_effect(
+                &animation.name,
+                texture_path.clone(),
+                animation
+                    .indices
+                    .iter()
+                    .map(|&index| frames[index])
+                    .collect(),
+                animation
+                    .indices
+                    .iter()
+                    .map(|&index| sheet.frames[index].duration as f32 / 1000.0)
+                    .collect(),
+                animation.playback,
+            )?;
+            effect
+                .validate()
+                .map_err(|report| blocked(&format!("Invalid imported flipbook: {report}")))?;
+            let effect_bytes = effect
+                .to_pretty_ron()
+                .map_err(|error| blocked(&error.to_string()))?;
+            let mut effect_file = fs::File::create(staging.path().join(&animation.filename))?;
+            effect_file.write_all(effect_bytes.as_bytes())?;
+            effect_file.sync_all()?;
+            paths.push(plan.destination.join(animation.filename));
+        }
 
         transaction::ensure_idle(&plan.root)?;
         checked_parent(&plan.root, &plan.parent)?;
         vacant(&plan.parent, &plan.destination)?;
         rename::rename_exclusive(staging.path(), &plan.destination)?;
         let _ = staging.keep();
-        Ok(plan.destination.join(filename))
+        Ok(paths)
     }
 }
 
@@ -196,28 +296,106 @@ fn open_regular_file(path: &Path, max_bytes: u64) -> Result<fs::File, OperationE
 }
 
 impl Sheet {
-    // Largest uniform sample period that divides every hold exactly.
-    fn playback_rate(&self, limit: usize) -> Result<u32, OperationError> {
-        if self.frames.is_empty() || self.frames.iter().any(|frame| frame.duration == 0) {
+    fn tag_animations(&self, limit: usize) -> Result<Vec<Animation>, OperationError> {
+        let missing_tags = || blocked("Export the full Aseprite sheet with Tags metadata enabled");
+        if self.meta.frame_tags.is_null() {
+            return Err(missing_tags());
+        }
+        let tags = Vec::<Tag>::deserialize(&self.meta.frame_tags)
+            .map_err(|error| blocked(&format!("Invalid Aseprite tags: {error}")))?;
+        if tags.is_empty() {
+            return Err(missing_tags());
+        }
+        tags.into_iter()
+            .enumerate()
+            .map(|(index, tag)| {
+                if tag.name.trim().is_empty() {
+                    return Err(blocked("Aseprite tags must have a name"));
+                }
+                // Tag names are labels, so duplicates and path punctuation are
+                // allowed. Numbered stems make each generated filename unique.
+                let stem: String = tag
+                    .name
+                    .chars()
+                    .take(48)
+                    .map(|character| {
+                        if character.is_alphanumeric() || matches!(character, ' ' | '_' | '-') {
+                            character
+                        } else {
+                            '-'
+                        }
+                    })
+                    .collect();
+                let filename = format!("{:02} - {}.aestra.ron", index + 1, stem.trim());
+                self.animation(
+                    tag.name,
+                    filename,
+                    tag.from..=tag.to,
+                    tag.direction,
+                    tag.repeat,
+                    limit,
+                )
+            })
+            .collect()
+    }
+
+    fn animation(
+        &self,
+        name: String,
+        filename: String,
+        range: RangeInclusive<usize>,
+        direction: Direction,
+        repeat: u16,
+        limit: usize,
+    ) -> Result<Animation, OperationError> {
+        let frames = self
+            .frames
+            .get(range.clone())
+            .filter(|frames| !frames.is_empty())
+            .ok_or_else(|| blocked(&format!("Animation {name:?} has an invalid frame range")))?;
+        if frames.iter().any(|frame| frame.duration == 0) {
             return Err(blocked("Aseprite needs frames with positive durations"));
         }
-        let period = self
-            .frames
-            .iter()
-            .map(|frame| frame.duration)
-            .reduce(gcd)
-            .unwrap();
-        let count = self
-            .frames
-            .iter()
-            .map(|frame| u64::from(frame.duration / period))
-            .sum::<u64>();
-        if count > limit as u64 {
-            return Err(blocked(&format!(
-                "Exact timing requires {count} flipbook entries (limit {limit}). Export fewer frames or use frame durations with a common step."
-            )));
+        let looping = repeat == 0;
+        let starts_reversed = matches!(direction, Direction::Reverse | Direction::PingPongReverse);
+        let pingpong = frames.len() > 1
+            && matches!(direction, Direction::PingPong | Direction::PingPongReverse);
+        let traversals = if looping && pingpong {
+            2
+        } else {
+            repeat.max(1)
+        };
+        let mut indices = Vec::new();
+        for leg in 0..traversals {
+            let reverse = starts_reversed ^ (pingpong && leg % 2 != 0);
+            // Skip the turnaround already played by the previous leg. For a
+            // loop, the next cycle supplies the last leg's closing frame.
+            let start = usize::from(pingpong && leg != 0);
+            let end = frames.len() - usize::from(looping && start != 0);
+            for offset in start..end {
+                let index = if reverse {
+                    frames.len() - 1 - offset
+                } else {
+                    offset
+                };
+                if indices.len() == limit {
+                    return Err(blocked(&format!(
+                        "Animation {name:?} exceeds the {limit}-entry flipbook limit. Reduce frames or repeats."
+                    )));
+                }
+                indices.push(range.start() + index);
+            }
         }
-        Ok(period)
+        Ok(Animation {
+            name,
+            filename,
+            indices,
+            playback: if looping {
+                EffectPlaybackMode::LoopRestart
+            } else {
+                EffectPlaybackMode::Once
+            },
+        })
     }
 
     fn read_png(&self, json: &Path) -> Result<RgbaImage, OperationError> {
@@ -241,11 +419,7 @@ impl Sheet {
         Ok(image.into_rgba8())
     }
 
-    fn pack(
-        &self,
-        png: &RgbaImage,
-        period: u32,
-    ) -> Result<(RgbaImage, Vec<UvRect>), OperationError> {
+    fn pack(&self, png: &RgbaImage) -> Result<(RgbaImage, Vec<UvRect>), OperationError> {
         let canvas = self.frames[0].source_size;
         let edge = canvas.w.max(canvas.h);
         // Square renderer quads need square tiles. Center the original canvas and
@@ -298,37 +472,44 @@ impl Sheet {
                     (y + edge) as f32 / height as f32,
                 ],
             };
-            frames.extend(std::iter::repeat_n(uv, (frame.duration / period) as usize));
+            frames.push(uv);
         }
         Ok((output, frames))
     }
 }
 
-fn gcd(mut left: u32, mut right: u32) -> u32 {
-    while right != 0 {
-        (left, right) = (right, left % right);
-    }
-    left
-}
-
-fn playback_effect(name: &str, path: String, frames: Vec<UvRect>, period_ms: u32) -> EffectAsset {
-    let frame_rate = 1000.0 / period_ms as f32;
-    let duration = frames.len() as f32 / frame_rate;
-    let mut effect = EffectAsset::new(name, duration);
-    effect.playback_mode = EffectPlaybackMode::LoopRestart;
-    effect.metadata.insert(
-        EffectDimension::METADATA_KEY.into(),
-        EffectDimension::TwoD.metadata_value().into(),
-    );
+fn playback_effect(
+    name: &str,
+    path: String,
+    frames: Vec<UvRect>,
+    frame_durations: Vec<f32>,
+    playback: EffectPlaybackMode,
+) -> Result<EffectAsset, OperationError> {
     let texture = AssetDefinition::texture("Aseprite Atlas", path);
-    let flipbook = FlipbookDefinition {
+    let mut flipbook = FlipbookDefinition {
         id: AssetId::new(),
         name: "Aseprite Frames".into(),
         texture: texture.id,
         frames,
-        frame_rate,
+        frame_rate: 1.0,
+        frame_durations,
         looping: false,
     };
+    let duration = flipbook
+        .frame_end_times()
+        .and_then(|ends| ends.last().copied())
+        .ok_or_else(|| {
+            blocked(&format!(
+                "Animation {name:?} has unrepresentable frame holds"
+            ))
+        })?;
+    flipbook.frame_rate = flipbook.frames.len() as f32 / duration;
+    let mut effect = EffectAsset::new(name, duration);
+    effect.playback_mode = playback;
+    effect.metadata.insert(
+        EffectDimension::METADATA_KEY.into(),
+        EffectDimension::TwoD.metadata_value().into(),
+    );
     let material = MaterialDefinition::sprite("Aseprite Sprite", BlendMode::Alpha, 0.0);
     let mut renderer = RendererInstance::flipbook(material.id, flipbook.id);
     if let RendererProperties::Flipbook { time_source, .. } = &mut renderer.properties {
@@ -358,7 +539,7 @@ fn playback_effect(name: &str, path: String, frames: Vec<UvRect>, period_ms: u32
     effect.flipbooks.push(flipbook);
     effect.materials.push(material);
     effect.emitters.push(emitter);
-    effect
+    Ok(effect)
 }
 
 #[cfg(test)]

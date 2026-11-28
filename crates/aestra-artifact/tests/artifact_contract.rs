@@ -719,6 +719,7 @@ fn compiled_fixture() -> aestra_runtime::CompiledEffect {
             },
         ],
         frame_rate: 12.0,
+        frame_ends: vec![0.125, 0.375],
         looping: true,
     }];
     compiled.materials = vec![CompiledMaterial {

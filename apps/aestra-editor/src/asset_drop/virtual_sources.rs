@@ -76,9 +76,14 @@ pub(crate) fn entries(
             });
         }
         for flipbook in &session.effect.flipbooks {
+            let timing = if flipbook.frame_durations.is_empty() {
+                format!("{} fps", flipbook.frame_rate)
+            } else {
+                "Per-frame timing".into()
+            };
             entries.push(Entry {
                 asset: VirtualAsset::Flipbook(flipbook.id), name: flipbook.name.clone(), kind: "Local flipbook", folder: Vec::new(),
-                description: format!("{} frames · {} fps\nAtlas metadata stored in this effect. Drop onto a Flipbook renderer. Creating an atlas does not change the texture file.", flipbook.frames.len(), flipbook.frame_rate),
+                description: format!("{} frames · {timing}\nAtlas metadata stored in this effect. Drop onto a Flipbook renderer. Creating an atlas does not change the texture file.", flipbook.frames.len()),
             });
         }
     }

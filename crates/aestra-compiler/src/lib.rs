@@ -1280,6 +1280,9 @@ impl EffectCompiler {
                     texture: flipbook.texture,
                     frames: flipbook.frames.clone(),
                     frame_rate: flipbook.frame_rate,
+                    frame_ends: flipbook
+                        .frame_end_times()
+                        .expect("validated flipbook timing"),
                     looping: flipbook.looping,
                 })
                 .collect(),

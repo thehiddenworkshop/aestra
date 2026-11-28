@@ -3144,6 +3144,9 @@ pub struct FlipbookDefinition {
     pub texture: AssetId,
     pub frames: Vec<UvRect>,
     pub frame_rate: f32,
+    /// Optional hold in seconds for each frame. Empty uses the uniform frame rate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frame_durations: Vec<f32>,
     pub looping: bool,
 }
 
@@ -3175,8 +3178,29 @@ impl FlipbookDefinition {
             texture,
             frames,
             frame_rate,
+            frame_durations: Vec::new(),
             looping: true,
         }
+    }
+
+    /// Compiles authored holds into cumulative end times. An empty table denotes uniform timing.
+    pub fn frame_end_times(&self) -> Option<Vec<f32>> {
+        if self.frame_durations.is_empty() {
+            return Some(Vec::new());
+        }
+        if self.frame_durations.len() != self.frames.len() {
+            return None;
+        }
+        let mut end_times = Vec::with_capacity(self.frames.len());
+        let mut sum = 0.0_f64;
+        for &duration in &self.frame_durations {
+            if !duration.is_finite() || duration <= 0.0 {
+                return None;
+            }
+            sum += f64::from(duration);
+            end_times.push(sum as f32);
+        }
+        valid_flipbook_frame_end_times(&end_times, self.frames.len()).then_some(end_times)
     }
 
     fn validate(
@@ -3228,7 +3252,39 @@ impl FlipbookDefinition {
                 "flipbook frame rate must be positive and finite",
             );
         }
+        if self.frame_end_times().is_none() {
+            invalid_value(
+                report,
+                &format!("{path}.frame_durations"),
+                "provide one positive duration per frame with distinct, finite playback boundaries",
+            );
+        }
     }
+}
+
+/// Validates the compiled timing table for forward, reverse and ping-pong playback.
+pub fn valid_flipbook_frame_end_times(ends: &[f32], frame_count: usize) -> bool {
+    let Some(&total) = ends.last() else {
+        return true;
+    };
+    if ends.len() != frame_count || ends[0] <= 0.0 || !total.is_finite() {
+        return false;
+    }
+    let mut pingpong_end = total;
+    for pair in ends.windows(2).rev() {
+        let [start, end] = [pair[0], pair[1]];
+        if !start.is_finite() || start >= end || total - end >= total - start {
+            return false;
+        }
+        if end < total {
+            let next = total + (ends[ends.len() - 2] - start);
+            if !next.is_finite() || next <= pingpong_end {
+                return false;
+            }
+            pingpong_end = next;
+        }
+    }
+    total - ends[0] < total
 }
 
 /// Normalized texture coordinates used by a sprite renderer.

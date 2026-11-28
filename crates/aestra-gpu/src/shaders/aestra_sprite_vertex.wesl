@@ -31,6 +31,7 @@ struct Renderer {
     frame_rate: f32,
     attribute_flags: vec3<u32>,
     frames: array<vec4<f32>, 64>,
+    frame_ends: array<f32, 64>,
 }
 
 struct Particle {
@@ -106,10 +107,77 @@ fn aestra_particle_random(particle: Particle) -> f32 {
     return hash01(particle.particle_index, 16u + particle_emitter(particle));
 }
 
+fn timed_flipbook_step_end(renderer: Renderer, step: u32, count: u32, steps: u32) -> f32 {
+    let total = renderer.frame_ends[count - 1u];
+    if renderer.playback_mode == 1u {
+        if step + 1u == count {
+            return total;
+        }
+        return total - renderer.frame_ends[count - 2u - step];
+    }
+    if step >= count {
+        return total + (renderer.frame_ends[count - 2u] - renderer.frame_ends[steps - step - 1u]);
+    }
+    return renderer.frame_ends[step];
+}
+
+fn timed_flipbook_frame(renderer: Renderer, normalized_age: f32, particle_index: u32, count: u32) -> u32 {
+    let reverse = renderer.playback_mode == 1u;
+    let pingpong = renderer.playback_mode == 2u;
+    let steps = select(count, (count - 1u) * 2u, pingpong);
+    let cycle = timed_flipbook_step_end(renderer, steps - 1u, count, steps);
+    var time = select(
+        clamp(normalized_age, 0.0, 1.0) * renderer.frame_ends[count - 1u],
+        max(globals.time, 0.0),
+        (renderer.flipbook_flags & 1u) != 0u,
+    );
+    if (renderer.flipbook_flags & 2u) != 0u {
+        let offset = min(u32(hash01(particle_index, 9u) * f32(count)), count - 1u);
+        if offset > 0u {
+            time += timed_flipbook_step_end(renderer, offset - 1u, count, steps);
+        }
+    }
+    if (renderer.flipbook_flags & 4u) != 0u {
+        if time >= cycle {
+            // A GPU reciprocal can round the quotient across an integer at a
+            // loop seam. Correct the remainder against the actual period.
+            time = fma(-floor(time / cycle), cycle, time);
+            if time < 0.0 {
+                time += cycle;
+            }
+            if time >= cycle {
+                time -= cycle;
+            }
+        }
+    } else if time >= cycle {
+        return select(count - 1u, 0u, reverse || pingpong);
+    }
+    var low = 0u;
+    var high = steps - 1u;
+    while low < high {
+        let middle = low + (high - low) / 2u;
+        if time < timed_flipbook_step_end(renderer, middle, count, steps) {
+            high = middle;
+        } else {
+            low = middle + 1u;
+        }
+    }
+    if reverse {
+        return count - 1u - low;
+    }
+    if pingpong {
+        return min(low, steps - low);
+    }
+    return low;
+}
+
 fn flipbook_frame(renderer: Renderer, normalized_age: f32, particle_index: u32) -> u32 {
     let count = max(renderer.frame_count, 1u);
     if count <= 1u {
         return 0u;
+    }
+    if (renderer.flipbook_flags & 8u) != 0u {
+        return timed_flipbook_frame(renderer, normalized_age, particle_index, count);
     }
     let effect_time = (renderer.flipbook_flags & 1u) != 0u;
     let random_start = (renderer.flipbook_flags & 2u) != 0u;

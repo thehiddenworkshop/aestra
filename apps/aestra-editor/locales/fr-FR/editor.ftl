@@ -181,8 +181,14 @@ browser-up = Dossier parent (Retour arrière)
 browser-refresh = Actualiser le projet
 browser-new-folder = Nouveau dossier
 browser-import-aseprite = Importer une planche de sprites Aseprite…
+browser-import-aseprite-tags = Importer les tags Aseprite…
 browser-aseprite-filter = Planche de sprites Aseprite (JSON)
 browser-aseprite-imported = Animation Aseprite { $name } importée
+browser-aseprite-tags-imported =
+    { $count ->
+        [one] Une animation Aseprite importée dans { $name }
+       *[other] { $count } animations Aseprite importées dans { $name }
+    }
 browser-aseprite-import-failed = Impossible d’importer la planche Aseprite. { $error }
 browser-import-palette = Importer une palette…
 browser-palette-filter = Palette GIMP

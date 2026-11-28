@@ -70,6 +70,14 @@ fn spawn_menu(
                                     catalog.content_revision(),
                                 ),
                             );
+                            spawn_pointer_context_menu_item(
+                                menu,
+                                &localizer.text("browser-import-aseprite-tags"),
+                                BrowserAction::ImportAsepriteTags(
+                                    parent,
+                                    catalog.content_revision(),
+                                ),
+                            );
                         }
                         spawn_pointer_context_menu_item(
                             menu,

@@ -398,6 +398,7 @@ fn native_020_trail_producers_feed_installed_queues_and_fail_open() {
         frame_rate: 1.,
         attribute_flags: [0, 0.1f32.to_bits(), 0].into(),
         frames: [[0.; 4].into(); aestra_gpu::MAX_FLIPBOOK_FRAMES],
+        frame_ends: [0.0; aestra_gpu::MAX_FLIPBOOK_FRAMES],
     };
     let active = [0, 32, 69];
     let (particles, aux) = histories(70, &active, false);

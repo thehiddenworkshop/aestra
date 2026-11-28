@@ -181,8 +181,14 @@ browser-up = Parent folder (Backspace)
 browser-refresh = Refresh project
 browser-new-folder = New Folder
 browser-import-aseprite = Import Aseprite Sprite Sheet…
+browser-import-aseprite-tags = Import Aseprite Tags…
 browser-aseprite-filter = Aseprite Sprite Sheet JSON
 browser-aseprite-imported = Imported Aseprite flipbook { $name }
+browser-aseprite-tags-imported =
+    { $count ->
+        [one] Imported one Aseprite animation into { $name }
+       *[other] Imported { $count } Aseprite animations into { $name }
+    }
 browser-aseprite-import-failed = Could not import Aseprite sprite sheet. { $error }
 browser-import-palette = Import Palette…
 browser-palette-filter = GIMP Palette

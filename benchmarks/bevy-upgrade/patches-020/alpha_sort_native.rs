@@ -351,6 +351,7 @@ fn native_020_alpha_compute_feeds_installed_queues_and_gates_stale_indices() {
         frame_rate: 0.,
         attribute_flags: [0; 3].into(),
         frames: [[0.; 4].into(); aestra_gpu::MAX_FLIPBOOK_FRAMES],
+        frame_ends: [0.0; aestra_gpu::MAX_FLIPBOOK_FRAMES],
     };
     // Keep the legacy shader path independent of semantic material compilation.
     renderer.blend_mode = aestra_gpu::GpuBlend::Alpha as u32;

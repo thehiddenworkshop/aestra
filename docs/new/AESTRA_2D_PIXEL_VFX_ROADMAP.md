@@ -1886,12 +1886,13 @@ Implemented in the Windows and Linux editor.
 
 - In the Assets project browser, right-click a folder or empty space and choose **Import Aseprite Sprite Sheet…**. Select the exported JSON file with its PNG alongside it.
 - A JSON Array or JSON Hash export becomes an editable 2D effect and a PNG atlas in a new folder. Frames from one source canvas keep their order, transparency, and trim offsets. The effect loops on its own timeline.
-- A uniform playback step derived from the frame durations preserves the authored timing within the native GPU's 64-entry flipbook limit. Import reports when the exact timing exceeds that budget. Export without rotated frames.
+- Imported flipbooks store each frame hold directly. Uneven frame durations no longer occupy extra entries in the native GPU's 64-entry flipbook limit. Repeated tag traversals still count toward the limit. Export without rotated frames.
+- Compiled artifact version 8 carries flipbook timing. Recompile older runtime artifacts from authored effects.
+- **Import Aseprite Tags…** creates one effect per tag, with one shared atlas. Export all frames of a single sprite with **Tags** metadata enabled. Keep empty frames and leave layer and tag splitting disabled so tag indices address the exported timeline.
+- Each tag has its own timing and frame budget. Forward, reverse, and both ping-pong directions preserve authored frame holds without duplicating turnaround frames. Tags with no explicit repeat count loop. Finite repeat counts become one-shot effects.
 
 Remaining tasks
 
-- tags;
-- direct per-frame timing for animations that exceed the uniform playback budget;
 - layers;
 - slices/pivots;
 - palettes;

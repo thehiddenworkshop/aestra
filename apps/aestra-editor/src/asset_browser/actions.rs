@@ -67,6 +67,7 @@ pub(super) enum BrowserAction {
     NewEffect,
     NewEffectInFolder(ProjectSourceId, ProjectContentVersion),
     ImportAsepriteSheet(ProjectSourceId, ProjectContentVersion),
+    ImportAsepriteTags(ProjectSourceId, ProjectContentVersion),
     ImportPalette(ProjectSourceId, ProjectContentVersion),
     EditPalette(ProjectSourceId, ProjectContentVersion),
     ViewSprite(ProjectSourceId, ProjectContentVersion),
@@ -235,7 +236,8 @@ pub(super) fn handle_action(
                 commands.trigger(DocumentAction::NewInFolder(parent, version));
             }
         }
-        BrowserAction::ImportAsepriteSheet(parent, version) => {
+        BrowserAction::ImportAsepriteSheet(parent, version)
+        | BrowserAction::ImportAsepriteTags(parent, version) => {
             if version == catalog.content_revision()
                 && state.scope == SourceScope::Project
                 && state.collection == BrowserCollection::Folder
@@ -243,20 +245,40 @@ pub(super) fn handle_action(
                     .add_filter(localizer.text("browser-aseprite-filter"), &["json"])
                     .pick_file()
             {
-                let result =
-                    content.import_aseprite_sheet(parent, &path, aestra_gpu::MAX_FLIPBOOK_FRAMES);
+                let tagged = matches!(*event, BrowserAction::ImportAsepriteTags(..));
+                let budget = aestra_gpu::MAX_FLIPBOOK_FRAMES;
+                let result = if tagged {
+                    content.import_aseprite_tags(parent, &path, budget)
+                } else {
+                    content
+                        .import_aseprite_sheet(parent, &path, budget)
+                        .map(|path| vec![path])
+                };
                 let mut args = FluentArgs::new();
                 session.status = match result {
-                    Ok(path) => {
+                    Ok(paths) => {
                         commands.trigger(crate::asset_actions::AssetAction::RefreshProject);
-                        args.set(
-                            "name",
-                            path.file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .into_owned(),
-                        );
-                        localizer.text_with("browser-aseprite-imported", &args)
+                        if tagged {
+                            args.set("count", paths.len());
+                            args.set(
+                                "name",
+                                path.file_stem()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .into_owned(),
+                            );
+                            localizer.text_with("browser-aseprite-tags-imported", &args)
+                        } else {
+                            args.set(
+                                "name",
+                                paths[0]
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .into_owned(),
+                            );
+                            localizer.text_with("browser-aseprite-imported", &args)
+                        }
                     }
                     Err(error) => {
                         args.set("error", error.to_string());

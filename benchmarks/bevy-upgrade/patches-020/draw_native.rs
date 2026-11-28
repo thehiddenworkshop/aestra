@@ -574,6 +574,7 @@ fn native_020_commands_submit_with_real_mesh_view_and_prepass_bindings() {
         frame_rate: 0.0,
         attribute_flags: [0u32; 3].into(),
         frames: [[0.0; 4].into(); aestra_gpu::MAX_FLIPBOOK_FRAMES],
+        frame_ends: [0.0; aestra_gpu::MAX_FLIPBOOK_FRAMES],
     };
     let renderers = upload(world, vec![renderer]);
     let particles = upload(

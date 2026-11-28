@@ -23,6 +23,9 @@ const REQUIRED_GPU_ENV: &str = "AESTRA_REQUIRE_GPU_CONFORMANCE";
 // enough time for the first native submission to compile and complete.
 const GPU_SUBMISSION_TIMEOUT: Duration = Duration::from_secs(120);
 const GPU_MAP_CALLBACK_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[path = "gpu_conformance/flipbook_timing.rs"]
+mod flipbook_timing;
 const TEST_SEED: u64 = 0x1234_5678_9abc_def0;
 const ONCE_SAMPLE_TIMES: [f32; 4] = [0.05, 0.55, 1.1, 1.65];
 const RESTART_SAMPLE_TIMES: [f32; 4] = [1.95, 2.05, 2.55, 4.1];

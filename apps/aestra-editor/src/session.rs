@@ -2505,7 +2505,7 @@ impl EditorSession {
             return;
         };
         let value = value.clamp(1.0, 120.0);
-        if definition.frame_rate == value {
+        if !definition.frame_durations.is_empty() || definition.frame_rate == value {
             return;
         }
         definition.frame_rate = value;

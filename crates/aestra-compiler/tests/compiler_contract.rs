@@ -1456,10 +1456,29 @@ fn compiler_lowers_imported_flipbook_renderer_metadata() {
     let definition = compiled.flipbook(flipbook).unwrap();
     assert_eq!(definition.frames.len(), 4);
     assert_eq!(definition.frame_rate, 8.0);
+    assert!(definition.frame_ends.is_empty());
     assert_eq!(time_source, aestra_core::FlipbookTimeSource::ParticleAge);
     assert_eq!(playback, aestra_core::FlipbookPlaybackMode::Forward);
     assert!(random_start);
     assert_eq!(compiled.assets[0].source, definition.texture);
+
+    let mut timed = asset;
+    timed.flipbooks[0].frame_durations = vec![0.125, 0.25, 0.5, 0.125];
+    let timed = EffectAsset::from_ron(&timed.to_pretty_ron().unwrap()).unwrap();
+    let compiled = EffectCompiler::default().compile(&timed).unwrap();
+    assert_eq!(compiled.flipbooks[0].frame_ends, [0.125, 0.375, 0.875, 1.0]);
+
+    for durations in [
+        vec![0.125; 3],
+        vec![0.125, 0.0, 0.5, 0.125],
+        vec![0.125, f32::NAN, 0.5, 0.125],
+        vec![1.0e20, 0.001, 0.5, 0.125],
+    ] {
+        let mut invalid = timed.clone();
+        invalid.flipbooks[0].frame_durations = durations;
+        assert!(invalid.validate().is_err());
+        assert!(EffectCompiler::default().compile(&invalid).is_err());
+    }
 }
 
 #[test]

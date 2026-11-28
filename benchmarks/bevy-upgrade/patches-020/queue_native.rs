@@ -326,6 +326,7 @@ fn native_020_installed_queues_render_and_retire_through_real_schedule() {
             frame_rate: 0.,
             attribute_flags: [0u32; 3].into(),
             frames: [[0.; 4].into(); aestra_gpu::MAX_FLIPBOOK_FRAMES],
+            frame_ends: [0.0; aestra_gpu::MAX_FLIPBOOK_FRAMES],
         }],
     );
     let particles = asset(
